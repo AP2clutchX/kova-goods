@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { FAQS, REVIEWS, TRUST } from "@/lib/content";
 import { money, percentOff } from "@/lib/money";
-import type { Product } from "@/lib/types";
+import { CATEGORIES, type Product } from "@/lib/types";
 import { useCart } from "./cart";
 import { Stars, TrustIcon, fieldClass } from "./ui";
 
@@ -17,7 +17,13 @@ export function HomeView({ products }: { products: Product[] }) {
   const [email, setEmail] = useState("");
   const [signup, setSignup] = useState("");
   const [sending, setSending] = useState(false);
-  const categories = ["All", ...Array.from(new Set(products.map((product) => product.category)))];
+  const present = Array.from(new Set(products.map((product) => product.category)));
+  const order: string[] = [...CATEGORIES];
+  const ordered = [
+    ...order.filter((name) => present.includes(name)),
+    ...present.filter((name) => !order.includes(name)),
+  ];
+  const categories = ["All", ...ordered];
   const visible = useMemo(
     () => products.filter((product) => category === "All" || product.category === category),
     [products, category],
@@ -52,7 +58,7 @@ export function HomeView({ products }: { products: Product[] }) {
               Steam the mess. Skip the scrub.
             </h1>
             <p className="mt-5 max-w-md text-base leading-7 text-stone-600 sm:text-lg">
-              {hero.title} is the pressurized handheld steamer cleaning up kitchens on the feed. Kova keeps the edit small: eight daily upgrades, priced like a brand, fulfilled as they sell.
+              {hero.title} is the pressurized handheld steamer cleaning up kitchens on the feed. Kova curates 50 daily upgrades across home, kitchen, beauty, tech, and more, priced like a brand and fulfilled as they sell.
             </p>
             <div className="mt-6 flex items-baseline gap-3">
               <span className="font-display text-3xl">{money(hero.priceCents)}</span>
@@ -94,7 +100,7 @@ export function HomeView({ products }: { products: Product[] }) {
             <p className="text-[11px] uppercase tracking-[0.22em] text-stone-500">Bestsellers</p>
             <h2 className="mt-2 font-display text-3xl sm:text-4xl">The December edit</h2>
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:justify-end sm:px-0">
             {categories.map((item) => (
               <button
                 key={item}

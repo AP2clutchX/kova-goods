@@ -200,10 +200,14 @@ async function ready(): Promise<Driver> {
   if (!globalStore.kovaReady) {
     globalStore.kovaReady = (async () => {
       await db.exec(SCHEMA);
-      const row = await db.get("SELECT COUNT(*) AS count FROM products");
-      if (num(row?.count) === 0) {
-        for (const product of SEED_PRODUCTS) {
-          await insertProductRow(db, product, new Date().toISOString());
+      // Insert any seed products that are missing (new catalog additions) without
+      // touching existing products, admin edits, or orders.
+      const existing = await db.all("SELECT slug FROM products");
+      const have = new Set(existing.map((row) => str(row.slug)));
+      const now = new Date().toISOString();
+      for (const product of SEED_PRODUCTS) {
+        if (!have.has(product.slug)) {
+          await insertProductRow(db, product, now, true);
         }
       }
     })();
@@ -212,13 +216,13 @@ async function ready(): Promise<Driver> {
   return db;
 }
 
-async function insertProductRow(db: Driver, product: Product, createdAt: string) {
+async function insertProductRow(db: Driver, product: Product, createdAt: string, ignoreExisting = false) {
   await db.run(
     `INSERT INTO products (
       slug, title, category, price_cents, compare_at_cents, supplier_cost_cents,
       blurb, description, benefits_json, specs_json, image, images_json,
       rating, review_count, cj_url, ali_url, active, sort_order, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${ignoreExisting ? " ON CONFLICT (slug) DO NOTHING" : ""}`,
     [
       product.slug,
       product.title,
