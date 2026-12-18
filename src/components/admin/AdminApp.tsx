@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { money, formatWhen } from "@/lib/money";
 import { BUNDLED_IMAGES, CATEGORIES, type Message, type Order, type Product, type Stats, type Subscriber } from "@/lib/types";
 import { Field, fieldClass } from "../store/ui";
@@ -59,6 +59,29 @@ function draftsFrom(products: Product[]): Record<string, Draft> {
   );
 }
 
+function playOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.14);
+      osc.stop(ctx.currentTime + idx * 0.14 + 0.36);
+    });
+  } catch {
+    // ignore audio block
+  }
+}
+
 function addressBlock(order: Order) {
   return [order.name, order.line1, order.line2, `${order.city}, ${order.state} ${order.postal}`, order.country, order.phone, order.email]
     .filter(Boolean)
@@ -74,6 +97,9 @@ export function AdminApp({ origin }: { origin: string }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [tracking, setTracking] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
+  const [alertsOn, setAlertsOn] = useState(false);
+  const [newOrderCount, setNewOrderCount] = useState(0);
+  const seenOrdersRef = useRef<Set<string> | null>(null);
   const [creating, setCreating] = useState({
     title: "",
     category: "Kitchen",
@@ -93,6 +119,9 @@ export function AdminApp({ origin }: { origin: string }) {
       setData(null);
       return;
     }
+    if (seenOrdersRef.current === null) {
+      seenOrdersRef.current = new Set(payload.orders.map((order) => order.id));
+    }
     setData(payload);
     setDrafts(draftsFrom(payload.products));
     setTracking(Object.fromEntries(payload.orders.map((order) => [order.id, order.trackingNumber])));
@@ -100,11 +129,86 @@ export function AdminApp({ origin }: { origin: string }) {
   }
 
   useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+      setAlertsOn(true);
+    }
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!authed) return;
+    const interval = window.setInterval(async () => {
+      try {
+        const response = await fetch("/api/admin/bootstrap");
+        const payload = (await response.json()) as Payload & { authed?: boolean };
+        if (!response.ok || payload.authed === false) return;
+        const seen = seenOrdersRef.current ?? new Set<string>();
+        const fresh = payload.orders.filter((order) => !seen.has(order.id));
+        if (fresh.length > 0) {
+          fresh.forEach((order) => seen.add(order.id));
+          seenOrdersRef.current = seen;
+          setNewOrderCount((count) => {
+            const next = count + fresh.length;
+            document.title = `(${next} NEW ORDER${next > 1 ? "S" : ""}) Kova Goods Admin`;
+            return next;
+          });
+          playOrderChime();
+          const latest = fresh[0];
+          const summary = `${latest.name} · ${money(latest.totalCents)} (${latest.items.map((i) => `${i.qty}x ${i.title}`).join(", ")})`;
+          setNotice(`New order received: ${latest.id} — ${summary}`);
+          if ("Notification" in window && Notification.permission === "granted") {
+            new Notification(`New Kova Goods Order (${money(latest.totalCents)})`, {
+              body: summary,
+            });
+          }
+        }
+        setData(payload);
+        setTracking((prev) => {
+          const merged = { ...prev };
+          for (const order of payload.orders) {
+            if (!(order.id in merged)) merged[order.id] = order.trackingNumber;
+          }
+          return merged;
+        });
+      } catch {
+        // ignore transient poll error
+      }
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [authed]);
+
+  async function enablePcAlerts() {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotice("This browser does not support desktop notifications, but sound alerts will still play when this tab is open.");
+      setAlertsOn(true);
+      playOrderChime();
+      return;
+    }
+    const result = await Notification.requestPermission();
+    if (result === "granted") {
+      setAlertsOn(true);
+      playOrderChime();
+      new Notification("Kova Goods PC Alerts Active", {
+        body: "Keep this admin tab open and you will get an instant chime + desktop popup on every new order.",
+      });
+      setNotice("PC order alerts enabled! Keep this tab open to get instant popups and a chime on every new order.");
+    } else {
+      setNotice("Browser notifications were blocked. Allow notifications for kova-goods.onrender.com in your browser address bar.");
+    }
+  }
+
+  function testPcAlert() {
+    playOrderChime();
+    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+      new Notification("Test Kova Goods Order ($49.99)", {
+        body: "This is how new orders will pop up on your PC.",
+      });
+    }
+    setNotice("Test alert triggered.");
+  }
 
   async function login(event: React.FormEvent) {
     event.preventDefault();
@@ -220,7 +324,21 @@ export function AdminApp({ origin }: { origin: string }) {
           <p className="text-[11px] uppercase tracking-[0.22em] text-stone-500">Owner desk</p>
           <h1 className="mt-2 font-display text-4xl">Kova Goods</h1>
         </div>
-        <button type="button" className="text-sm underline" onClick={logout}>Sign out</button>
+        <div className="flex flex-wrap items-center gap-3">
+          {!alertsOn ? (
+            <button type="button" className="rounded-full bg-ink px-4 py-2 text-xs text-paper" onClick={enablePcAlerts}>
+              Enable PC order alerts
+            </button>
+          ) : (
+            <>
+              <span className="rounded-full bg-moss/10 px-3 py-1.5 text-xs text-moss">PC alerts on (30s live check)</span>
+              <button type="button" className="rounded-full border border-line bg-white px-3 py-1.5 text-xs" onClick={testPcAlert}>
+                Test alert
+              </button>
+            </>
+          )}
+          <button type="button" className="text-sm underline" onClick={logout}>Sign out</button>
+        </div>
       </div>
 
       <div className={`mt-5 rounded-3xl px-4 py-3 text-sm leading-6 ${data.stripeLive ? "bg-moss/10 text-moss" : "border border-amber-200 bg-amber-50"}`}>
@@ -232,7 +350,7 @@ export function AdminApp({ origin }: { origin: string }) {
 
       <div className="mt-5 flex gap-2 overflow-x-auto">
         {TABS.map((item) => (
-          <button key={item.id} type="button" onClick={() => setTab(item.id)} className={`shrink-0 rounded-full px-4 py-2 text-sm ${tab === item.id ? "bg-ink text-paper" : "border border-line bg-white"}`}>
+          <button key={item.id} type="button" onClick={() => { setTab(item.id); if (item.id === "orders" && newOrderCount > 0) { setNewOrderCount(0); document.title = "Kova Goods"; } }} className={`shrink-0 rounded-full px-4 py-2 text-sm ${tab === item.id ? "bg-ink text-paper" : "border border-line bg-white"}`}>
             {item.label}
           </button>
         ))}
