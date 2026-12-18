@@ -24,6 +24,9 @@ export async function generateMetadata(): Promise<Metadata> {
       template: "%s · Kova Goods",
     },
     description,
+    verification: {
+      google: "0VcEto7Km0a6tKliU6re6GPcyPg6Izx18W-5M6hGhXM",
+    },
     openGraph: {
       title: "Kova Goods",
       description: "The December edit: steam, slice, grill, and the small upgrades that finish a room.",
